@@ -36,7 +36,7 @@
     letter-spacing: 0.42em;
     margin-right: -0.42em; /* balance trailing letter-spacing so it centers */
     text-transform: uppercase;
-    text-shadow: 0 0 18px rgba(0, 0, 0, 0.85), 0 0 40px rgba(120, 160, 255, 0.35);
+    text-shadow: 0 0 18px rgba(0, 0, 0, 0.85), 0 0 40px rgba(255, 215, 160, 0.25);
     opacity: 0; transform: translateY(12px); filter: blur(6px);
     animation: rise 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.9s forwards;
   }
@@ -46,10 +46,31 @@
     font-size: clamp(4rem, 13vw, 10rem);
     line-height: 1.05;
     margin-top: 0.15em;
-    text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 60px rgba(180, 200, 255, 0.35);
+    text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 60px rgba(255, 220, 170, 0.25);
     opacity: 0; transform: translateY(14px); filter: blur(8px);
     animation: rise 2s cubic-bezier(0.22, 1, 0.36, 1) 1.5s forwards;
   }
+  /* galaxy sits on the right on wide screens, on top on tall ones */
+  @media (min-aspect-ratio: 23/20) {
+    main { width: 52vw; }
+    .brand { font-size: clamp(1rem, 1.9vw, 1.75rem); }
+    .soon { font-size: clamp(3.5rem, 8.5vw, 9rem); }
+  }
+  @media (max-aspect-ratio: 23/20) {
+    main { justify-content: flex-end; padding-bottom: 16svh; }
+  }
+  .badge {
+    position: fixed; right: 2vw; bottom: 2vw; z-index: 1;
+    width: 132px; height: 132px;
+    color: rgba(255, 255, 255, 0.8);
+    font-family: "Orbitron", system-ui, sans-serif; font-size: 11px; font-weight: 600;
+    user-select: none;
+    opacity: 0; animation: rise 1.6s ease 2.4s forwards;
+  }
+  .badge-ring { position: absolute; inset: 0; }
+  .badge-ring span { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; white-space: pre; }
+  .badge svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #f3dcae; }
+  @media (pointer: coarse), (max-aspect-ratio: 23/20) { .badge { display: none; } }
   @keyframes rise { to { opacity: 1; transform: none; filter: blur(0); } }
   @media (prefers-reduced-motion: reduce) {
     .brand, .soon { animation-duration: 0.01s; animation-delay: 0s; }
@@ -63,6 +84,10 @@
   <h1 class="brand">Artic Skulk</h1>
   <p class="soon">Coming Soon</p>
 </main>
+<div class="badge" aria-hidden="true">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+  <div class="badge-ring" data-text="ARTIC SKULK • COMING SOON • "></div>
+</div>
 <canvas id="cursor" aria-hidden="true"></canvas>
 
 <script>
@@ -402,7 +427,7 @@ void main() {
   requestAnimationFrame(frame);
 })();
 
-// ---------- close-up rotating galaxy (fine dust particles, slow and calm) ----------
+// ---------- rotating spiral galaxy with drifting nebula smoke (tilts toward the cursor) ----------
 (() => {
   const canvas = document.getElementById('milky');
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false });
@@ -416,35 +441,41 @@ void main() {
     precision highp float;
     attribute vec3 aP;   // radius, angle, height
     attribute vec4 aM;   // size, alpha, warmth, seed
-    uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uDpr;
+    uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uDpr, uSmoke, uSpin;
     uniform vec2 uOffset;
     varying vec3 vC; varying float vA;
     void main() {
       float r = aP.x;
-      float a = aP.y + uT * 0.018 * (1.0 + 0.6 / (1.0 + r * 3.0));
+      float a = aP.y + uT * uSpin * (1.0 + 0.7 / (1.0 + r * 4.0));
+      if (uSmoke > 0.5) {               // smoke drifts and breathes independently
+        a += 0.15 * sin(uT * 0.05 + aM.w * 20.0);
+        r *= 1.0 + 0.05 * sin(uT * 0.12 + aM.w * 40.0);
+      }
       vec3 p = vec3(r * cos(a), aP.z, r * sin(a));
       float ct = cos(uTilt), st = sin(uTilt);
       p = vec3(p.x, p.y * ct - p.z * st, p.y * st + p.z * ct);
       float cr = cos(uRoll), sr = sin(uRoll);
       p.xy = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr);
       float z = uDist - p.z;
-      if (z < 0.08) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
-      gl_Position = vec4((p.x * uF / z + uOffset.x) / uAspect, p.y * uF / z + uOffset.y, 0.0, 1.0);
-      float s = aM.x * uDpr * (uScale / z);
-      float sc = clamp(s, 1.0, 6.0 * uDpr);
-      float tw = 0.85 + 0.15 * sin(uT * (0.5 + aM.w * 1.5) + aM.w * 50.0);
-      vA = aM.y * uFade * tw * min(1.0, s * s / (sc * sc)) * smoothstep(0.08, 0.35, z);
-      vC = mix(vec3(0.80, 0.80, 0.82), vec3(1.0, 0.88, 0.68), aM.z);
+      gl_Position = vec4(p.x * uF / z / uAspect + uOffset.x, p.y * uF / z + uOffset.y, 0.0, 1.0);
+      float s = aM.x * uDpr * uScale / z;
+      float sc = clamp(s, 1.0, uSmoke > 0.5 ? 512.0 : 5.0 * uDpr);
+      float tw = uSmoke > 0.5 ? 1.0 : 0.82 + 0.18 * sin(uT * (0.6 + aM.w * 1.8) + aM.w * 50.0);
+      vA = aM.y * uFade * tw * min(1.0, s * s / (sc * sc));
+      vC = uSmoke > 0.5 ? mix(vec3(0.50, 0.40, 0.34), vec3(0.95, 0.72, 0.45), aM.z)
+                        : mix(vec3(0.80, 0.80, 0.84), vec3(1.0, 0.86, 0.64), aM.z);
       gl_PointSize = sc;
     }`;
   const FS = `
     precision mediump float;
+    uniform highp float uSmoke;
     varying vec3 vC; varying float vA;
     void main() {
       vec2 c = gl_PointCoord * 2.0 - 1.0;
       float d = dot(c, c);
       if (d > 1.0) discard;
-      float a = exp(-d * 4.0) * vA;
+      float f = uSmoke > 0.5 ? exp(-d * 2.5) * (1.0 - d) : exp(-d * 4.0);
+      float a = f * vA;
       gl_FragColor = vec4(vC * a, a);
     }`;
   const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
@@ -452,74 +483,115 @@ void main() {
   gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-  const U = n => gl.getUniformLocation(prog, n);
+  const U = {}; ['uT', 'uAspect', 'uF', 'uScale', 'uTilt', 'uRoll', 'uDist', 'uFade', 'uDpr', 'uSmoke', 'uSpin', 'uOffset'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
 
-  // particles: broad, open spiral arms of fine dust + a bright inner bar streak
-  const N = small ? 90000 : 220000;
-  const data = new Float32Array(N * 7);
-  const PITCH = 2.6, R0 = 0.18;
+  const PITCH = 3.0, R0 = 0.12;
   const armAngle = (arm, r) => arm * Math.PI - PITCH * Math.log(Math.max(r, R0) / R0);
+
+  // stars / dust
+  const N = small ? 70000 : 160000;
+  const stars = new Float32Array(N * 7);
   for (let i = 0; i < N; i++) {
-    let r, a, h, size = 0.0034 + Math.pow(rand(), 6) * 0.007, alpha, warm = 0.35 + rand() * 0.65;
+    let r, a, h, alpha, warm = 0.3 + rand() * 0.7;
+    const size = 0.0042 + Math.pow(rand(), 7) * 0.009;
     const pick = rand();
-    if (pick < 0.06) {            // inner bar: a thin bright streak
-      const x = gauss() * 0.16, z = gauss() * 0.018;
-      r = Math.hypot(x, z); a = Math.atan2(z, x) + 0.6; h = gauss() * 0.01;
-      alpha = 0.9 + rand() * 0.3; warm = 0.7 + rand() * 0.3;
-    } else if (pick < 0.78) {     // arms
-      r = R0 * 0.9 + -Math.log(1 - rand() * 0.97) * 0.42;
-      const w = (0.10 + 0.13 * r) * gauss();
-      a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.15);
-      h = gauss() * 0.035;
+    if (pick < 0.16) {             // bulge + short bar
+      const x = gauss() * 0.11, z = gauss() * 0.05;
+      r = Math.hypot(x, z); a = Math.atan2(z, x); h = gauss() * 0.03;
+      alpha = 0.5 + rand() * 0.4; warm = 0.75 + rand() * 0.25;
+    } else if (pick < 0.82) {      // arms
+      r = R0 * 0.8 + -Math.log(1 - rand() * 0.975) * 0.3;
+      const w = (0.07 + 0.09 * r) * gauss();
+      a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.12);
+      h = gauss() * 0.025 * (1.2 - r * 0.5);
       alpha = 0.55 + rand() * 0.45;
-    } else {                      // diffuse disc between arms
-      r = 0.1 + -Math.log(1 - rand() * 0.97) * 0.5;
-      a = rand() * TAU; h = gauss() * 0.05;
-      alpha = 0.22 + rand() * 0.25;
+    } else {                       // diffuse disc + faint halo
+      r = 0.08 + -Math.log(1 - rand() * 0.97) * 0.38;
+      a = rand() * TAU; h = gauss() * 0.045;
+      alpha = 0.2 + rand() * 0.25;
     }
-    data.set([r, a, h, size, alpha, warm, rand()], i * 7);
+    stars.set([r, a, h, size, alpha, warm, rand()], i * 7);
   }
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+
+  // nebula smoke along the arms, plus a soft core glow
+  const NS = small ? 160 : 300;
+  const smoke = new Float32Array((NS + 2) * 7);
+  smoke.set([0, 0, 0, 0.55, 0.22, 1.0, 0.1], 0);
+  smoke.set([0, 0, 0, 1.2, 0.07, 0.8, 0.3], 7);
+  for (let i = 0; i < NS; i++) {
+    const r = 0.15 + Math.pow(rand(), 0.8) * 0.95;
+    const a = armAngle(rand() < 0.5 ? 0 : 1, r) + gauss() * 0.12 / Math.max(r, 0.15);
+    smoke.set([r, a, gauss() * 0.02, 0.14 + rand() * 0.22, (0.03 + rand() * 0.03) * (1.15 - r * 0.6), rand(), rand()], (i + 2) * 7);
+  }
+
+  const upload = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; };
+  const starBuf = upload(stars), smokeBuf = upload(smoke);
   const aP = gl.getAttribLocation(prog, 'aP'), aM = gl.getAttribLocation(prog, 'aM');
   gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aM);
-  gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0);
-  gl.vertexAttribPointer(aM, 4, gl.FLOAT, false, 28, 12);
+  const bind = b => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(aM, 4, gl.FLOAT, false, 28, 12); };
 
   let dpr = 1;
   const resize = () => { dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr; };
   addEventListener('resize', resize); resize();
   const m = { x: 0, y: 0, sx: 0, sy: 0 };
   addEventListener('pointermove', e => { m.x = e.clientX / innerWidth - 0.5; m.y = e.clientY / innerHeight - 0.5; }, { passive: true });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { m.x = 0; m.y = 0; } });
 
   gl.useProgram(prog);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   const F = 1.6;
-  let t = 0, last = performance.now(); const t0 = last;
+  let t = 30, last = performance.now(); const t0 = last;
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!reduce) t += dt;
-    m.sx += (m.x - m.sx) * 0.02; m.sy += (m.y - m.sy) * 0.02;   // very gentle parallax
-    const fade = Math.min(1, (now - t0) / 3000), ease = fade * fade * (3 - 2 * fade);
+    const k = 1 - Math.exp(-dt * 2.0);                 // smooth tilt toward the cursor
+    m.sx += (m.x - m.sx) * k; m.sy += (m.y - m.sy) * k;
+    const fade = Math.min(1, (now - t0) / 2500), ease = fade * fade * (3 - 2 * fade);
     const aspect = canvas.width / canvas.height;
-    const portrait = aspect < 1;
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.uniform1f(U('uT'), t + 40.0);
-    gl.uniform1f(U('uAspect'), aspect);
-    gl.uniform1f(U('uF'), F);
-    gl.uniform1f(U('uScale'), canvas.height / dpr * F * 0.5);
-    gl.uniform1f(U('uDpr'), dpr);
-    gl.uniform1f(U('uTilt'), 1.05 + m.sy * 0.03);
-    gl.uniform1f(U('uRoll'), 0.35 + m.sx * 0.03);
-    gl.uniform1f(U('uDist'), portrait ? 1.9 : 1.35);
-    gl.uniform2f(U('uOffset'), portrait ? 0.3 : aspect * 0.42, portrait ? -0.5 : -0.3);
-    gl.uniform1f(U('uFade'), ease);
-    gl.drawArrays(gl.POINTS, 0, N);
+    gl.uniform1f(U.uT, t);
+    gl.uniform1f(U.uAspect, aspect);
+    gl.uniform1f(U.uF, F);
+    gl.uniform1f(U.uScale, canvas.height / dpr * F * 0.5);
+    gl.uniform1f(U.uDpr, dpr);
+    gl.uniform1f(U.uSpin, 0.045);
+    gl.uniform1f(U.uTilt, 1.0 + m.sy * 0.35);
+    gl.uniform1f(U.uRoll, -0.3 - m.sx * 0.3);
+    const wide = aspect >= 1.15;
+    gl.uniform1f(U.uDist, (wide ? 2.5 : F / (0.82 * Math.min(aspect, 1.15))) + (1 - ease) * 0.8);
+    gl.uniform2f(U.uOffset, wide ? 0.48 : 0.0, wide ? 0.0 : 0.42);
+    gl.uniform1f(U.uFade, ease);
+    gl.uniform1f(U.uSmoke, 1); bind(smokeBuf); gl.drawArrays(gl.POINTS, 0, NS + 2);
+    gl.uniform1f(U.uSmoke, 0); bind(starBuf); gl.drawArrays(gl.POINTS, 0, N);
   }
   requestAnimationFrame(frame);
+})();
+
+// ---------- spinning circular badge (speeds up on hover) ----------
+(() => {
+  const ring = document.querySelector('.badge-ring');
+  if (!ring) return;
+  const letters = Array.from(ring.dataset.text);
+  const radius = 56;
+  letters.forEach((ch, i) => {
+    const s = document.createElement('span');
+    s.textContent = ch;
+    s.style.transform = `rotate(${(360 / letters.length) * i}deg) translate(${radius}px) rotate(90deg) translateX(-50%)`;
+    ring.appendChild(s);
+  });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const spin = ring.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 20000, iterations: Infinity });
+  let target = 1, raf = 0;
+  const ease = () => {
+    spin.playbackRate += (target - spin.playbackRate) * 0.12;
+    if (Math.abs(target - spin.playbackRate) > 0.01) raf = requestAnimationFrame(ease); else { spin.playbackRate = target; raf = 0; }
+  };
+  const to = v => { target = v; if (!raf) raf = requestAnimationFrame(ease); };
+  const badge = document.querySelector('.badge');
+  badge.addEventListener('mouseenter', () => to(2.5));
+  badge.addEventListener('mouseleave', () => to(1));
 })();
 
 // ---------- star cursor with sparkle trail ----------
