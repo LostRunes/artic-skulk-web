@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Artic Skulk — Coming Soon</title>
+<meta name="description" content="Artic Skulk — coming soon.">
+<meta name="theme-color" content="#02030a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2302030a'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23fff3dc'/%3E%3Cpath d='M32 14c12 0 20 8 18 18M32 50c-12 0-20-8-18-18' stroke='%239bb8ff' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Orbitron:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 60% 45% at 18% 25%, rgba(88, 48, 150, 0.22), transparent 70%),
+      radial-gradient(ellipse 55% 50% at 85% 78%, rgba(24, 70, 150, 0.20), transparent 70%),
+      radial-gradient(ellipse 40% 30% at 70% 15%, rgba(150, 50, 110, 0.10), transparent 70%),
+      #02030a;
+    color: #fff;
+    -webkit-font-smoothing: antialiased;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #cursor { z-index: 2; pointer-events: none; }
+  @media (pointer: fine) { html, body { cursor: none; } }
+  .vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 85% 85% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.65) 100%);
+  }
+  main {
+    position: relative; z-index: 1;
+    height: 100%; height: 100svh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 1.5rem;
+    pointer-events: none;
+  }
+  .brand {
+    font-family: 'Orbitron', system-ui, sans-serif;
+    font-weight: 600;
+    font-size: clamp(1.05rem, 2.6vw, 2rem);
+    letter-spacing: 0.42em;
+    margin-right: -0.42em; /* balance trailing letter-spacing so it centers */
+    text-transform: uppercase;
+    text-shadow: 0 0 18px rgba(0, 0, 0, 0.85), 0 0 40px rgba(120, 160, 255, 0.35);
+    opacity: 0; transform: translateY(12px); filter: blur(6px);
+    animation: rise 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.9s forwards;
+  }
+  .soon {
+    font-family: 'Great Vibes', 'Brush Script MT', cursive;
+    font-weight: 400;
+    font-size: clamp(4rem, 13vw, 10rem);
+    line-height: 1.05;
+    margin-top: 0.15em;
+    text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 60px rgba(180, 200, 255, 0.35);
+    opacity: 0; transform: translateY(14px); filter: blur(8px);
+    animation: rise 2s cubic-bezier(0.22, 1, 0.36, 1) 1.5s forwards;
+  }
+  @keyframes rise { to { opacity: 1; transform: none; filter: blur(0); } }
+  @media (prefers-reduced-motion: reduce) {
+    .brand, .soon { animation-duration: 0.01s; animation-delay: 0s; }
+  }
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<main>
+  <h1 class="brand">Artic Skulk</h1>
+  <p class="soon">Coming Soon</p>
+</main>
+<canvas id="cursor" aria-hidden="true"></canvas>
+
+<script>
+(() => {
+  const canvas = document.getElementById('sky');
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
+  if (!gl) return; // CSS nebula background remains as a fallback
+
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const small = Math.min(screen.width, screen.height) < 700;
+  const TAU = Math.PI * 2;
+  const rand = Math.random;
+  const gauss = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); };
+
+  // ---------- shaders ----------
+  const galaxyVS = `
+    precision highp float;
+    attribute vec3 aP;   // radius, angle, height
+    attribute vec3 aC;   // colour
+    attribute vec3 aM;   // size, intensity, seed
+    uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uSpin;
+    uniform mediump float uKind;
+    varying vec3 vC; varying float vA;
+    void main() {
+      float r = aP.x;
+      float a = aP.y + uSpin * (1.0 + 0.9 / (1.0 + r * 5.0)) * uT;
+      vec3 p = vec3(r * cos(a), aP.z, r * sin(a));
+      float ct = cos(uTilt), st = sin(uTilt);
+      p = vec3(p.x, p.y * ct - p.z * st, p.y * st + p.z * ct);
+      float cr = cos(uRoll), sr = sin(uRoll);
+      p.xy = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr);
+      float z = uDist - p.z;
+      gl_Position = vec4(p.x * uF / uAspect, p.y * uF, 0.0, z);
+      float s = aM.x * uScale / z;
+      float sc = clamp(s, 1.0, 900.0);
+      float tw = uKind < 0.5 ? 0.82 + 0.18 * sin(uT * (1.2 + fract(aM.z * 7.0) * 3.0) + aM.z * 40.0) : 1.0;
+      vA = aM.y * uFade * tw * min(1.0, (s * s) / (sc * sc));
+      gl_PointSize = sc;
+      vC = aC;
+    }`;
+  const galaxyFS = `
+    precision mediump float;
+    uniform float uKind;
+    varying vec3 vC; varying float vA;
+    void main() {
+      vec2 c = gl_PointCoord * 2.0 - 1.0;
+      float d = dot(c, c);
+      if (d > 1.0) discard;
+      float f = uKind < 0.5 ? exp(-d * 5.5) : exp(-d * 3.2) * (1.0 - d);
+      float a = f * vA;
+      if (uKind > 1.5) gl_FragColor = vec4(0.0, 0.0, 0.0, a);
+      else gl_FragColor = vec4(vC * a, a);
+    }`;
+  const bgVS = `
+    precision highp float;
+    attribute vec2 aP;
+    attribute vec4 aD;  // size(px), brightness, seed, temperature
+    uniform float uT, uFade, uDpr, uAspect;
+    uniform vec2 uPar, uMouse;
+    uniform vec3 uClick; // x, y, seconds since click
+    varying vec3 vC; varying float vA; varying float vSpike;
+    void main() {
+      vec2 p = aP + uPar * (0.3 + aD.y) * 0.02;
+      // cursor: stars drift away from the pointer and light up around it
+      vec2 d = p - uMouse; d.x *= uAspect;
+      float dist = length(d) + 1e-4;
+      vec2 dir = d / dist; dir.x /= uAspect;
+      float near = exp(-dist * dist / 0.035);
+      p += dir * near * 0.07;
+      // click: an expanding shock-wave ring
+      vec2 dc = p - uClick.xy; dc.x *= uAspect;
+      float dcl = length(dc) + 1e-4;
+      vec2 dirc = dc / dcl; dirc.x /= uAspect;
+      float ring = exp(-pow(dcl - uClick.z * 1.1, 2.0) / 0.006) * exp(-uClick.z * 1.4);
+      p += dirc * ring * 0.06;
+      gl_Position = vec4(p, 0.0, 1.0);
+      float tw = 0.65 + 0.35 * sin(uT * (0.6 + fract(aD.z * 13.0) * 2.4) + aD.z * 60.0);
+      vA = aD.y * tw * uFade * (1.0 + near * 2.2 + ring * 3.0);
+      vC = mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.86, 0.7), aD.w);
+      vSpike = aD.x > 4.5 ? 1.0 : 0.0;
+      gl_PointSize = aD.x * uDpr * (1.0 + near * 0.8 + ring * 0.8);
+    }`;
+  const bgFS = `
+    precision mediump float;
+    varying vec3 vC; varying float vA; varying float vSpike;
+    void main() {
+      vec2 c = gl_PointCoord * 2.0 - 1.0;
+      float d = dot(c, c);
+      float f = exp(-d * 9.0);
+      f += vSpike * 0.5 * (exp(-abs(c.x) * 28.0) * exp(-abs(c.y) * 3.5) + exp(-abs(c.y) * 28.0) * exp(-abs(c.x) * 3.5));
+      float a = clamp(f * vA, 0.0, 1.0);
+      gl_FragColor = vec4(vC * a, a);
+    }`;
+
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+  const G = program(galaxyVS, galaxyFS);
+  const B = program(bgVS, bgFS);
+
+  // ---------- galaxy generation ----------
+  const ARMS = 2, PITCH = 3.3, R0 = 0.1;
+  const armAngle = (arm, r) => arm * (TAU / ARMS) - PITCH * Math.log(Math.max(r, R0) / R0);
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  const WARM = [1.0, 0.82, 0.58], CREAM = [1.0, 0.93, 0.82], WHITE = [1, 1, 1];
+  const BLUE = [0.62, 0.75, 1.0], DEEPBLUE = [0.42, 0.55, 1.0], PINK = [1.0, 0.42, 0.64], VIOLET = [0.62, 0.45, 1.0];
+
+  function build(fill) {
+    const out = [];
+    const push = (r, a, h, c, size, alpha) => out.push(r, a, h, c[0], c[1], c[2], size, alpha, rand());
+    fill(push);
+    return new Float32Array(out);
+  }
+
+  const N = small ? 45000 : 110000;
+  const stars = build(push => {
+    // disc + arms
+    const nDisc = Math.floor(N * 0.74);
+    for (let i = 0; i < nDisc; i++) {
+      const inArm = rand() > 0.32;
+      const r = Math.min(1.2, -Math.log(1 - rand() * 0.985) * 0.3 + 0.03);
+      let a;
+      if (inArm) {
+        const w = (0.075 + 0.085 * r) * gauss();
+        a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.1);
+      } else a = rand() * TAU;
+      const h = gauss() * 0.018 * (1.25 - r * 0.6);
+      const inner = Math.max(0, 1 - r / 0.35);
+      let c = inArm ? mix(BLUE, WHITE, rand() * 0.6) : mix(CREAM, BLUE, rand() * 0.35);
+      c = mix(c, WARM, inner * 0.75);
+      const bright = Math.pow(rand(), 7);
+      let size = 0.0028 + bright * 0.011;
+      let alpha = (inArm ? 0.95 : 0.45) * (0.5 + rand() * 0.5);
+      if (inArm && rand() < 0.013 && r > 0.2) { c = PINK; size = 0.011; alpha = 0.6; }
+      else if (inArm && rand() < 0.02) { c = DEEPBLUE; size *= 1.6; alpha = 0.85; }
+      push(r, a, h, c, size, alpha);
+    }
+    // bulge
+    const nBulge = Math.floor(N * 0.2);
+    for (let i = 0; i < nBulge; i++) {
+      const s = 0.055 + 0.05 * Math.pow(rand(), 2);
+      const x = gauss() * s, y = gauss() * s * 0.6, z = gauss() * s;
+      const c = mix(WARM, CREAM, rand() * 0.7);
+      push(Math.hypot(x, z), Math.atan2(z, x), y, c, 0.0026 + Math.pow(rand(), 8) * 0.006, 0.16 + rand() * 0.14);
+    }
+    // sparse halo
+    const nHalo = N - nDisc - nBulge;
+    for (let i = 0; i < nHalo; i++) {
+      const r = 0.2 + rand() * 1.3;
+      push(r * Math.sqrt(rand()), rand() * TAU, gauss() * 0.25, mix(CREAM, BLUE, rand()), 0.0025 + rand() * 0.003, 0.18 + rand() * 0.2);
+    }
+  });
+
+  const glows = build(push => {
+    push(0, 0, 0, [1.0, 0.86, 0.66], 0.32, 0.55);
+    push(0, 0, 0, [1.0, 0.78, 0.55], 0.75, 0.22);
+    push(0, 0, 0, [0.95, 0.75, 0.6], 1.6, 0.08);
+    push(0, 0, 0, [0.55, 0.6, 1.0], 3.0, 0.035);
+    const n = small ? 320 : 650;
+    for (let i = 0; i < n; i++) {
+      const r = 0.12 + Math.pow(rand(), 0.8) * 0.95;
+      const a = armAngle(rand() < 0.5 ? 0 : 1, r) + gauss() * 0.06 / Math.max(r, 0.15);
+      const pick = rand();
+      const c = pick < 0.55 ? mix(DEEPBLUE, BLUE, rand()) : pick < 0.8 ? VIOLET : PINK;
+      const pinkBoost = c === PINK ? 1.5 : 1;
+      push(r, a, gauss() * 0.01, c, 0.08 + rand() * 0.16, (0.07 + rand() * 0.05) * pinkBoost * (1.1 - r * 0.5));
+    }
+  });
+
+  const dust = build(push => {
+    const n = small ? 700 : 1400;
+    for (let i = 0; i < n; i++) {
+      const r = 0.13 + Math.pow(rand(), 0.9) * 0.8;
+      const w = 0.075 + 0.085 * r;
+      const a = armAngle(rand() < 0.5 ? 0 : 1, r) + (w * 0.9 + gauss() * w * 0.35) / Math.max(r, 0.1);
+      push(r, a, gauss() * 0.006, [0, 0, 0], 0.03 + rand() * 0.06, 0.14 + rand() * 0.12);
+    }
+  });
+
+  function upload(data) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    return { b, count: data.length / 9 };
+  }
+  const starBuf = upload(stars), glowBuf = upload(glows), dustBuf = upload(dust);
+
+  // ---------- background starfield ----------
+  const nBg = small ? 1800 : 3600;
+  const bgData = new Float32Array(nBg * 6);
+  for (let i = 0; i < nBg; i++) {
+    const b = Math.pow(rand(), 3.2);
+    bgData.set([rand() * 2.2 - 1.1, rand() * 2.2 - 1.1, 1.6 + b * 4.5 + (rand() < 0.012 ? 4 : 0), 0.25 + b * 0.9, rand(), rand()], i * 6);
+  }
+  const bgBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, bgData, gl.STATIC_DRAW);
+
+  // ---------- attributes ----------
+  const gA = { aP: gl.getAttribLocation(G.p, 'aP'), aC: gl.getAttribLocation(G.p, 'aC'), aM: gl.getAttribLocation(G.p, 'aM') };
+  const bA = { aP: gl.getAttribLocation(B.p, 'aP'), aD: gl.getAttribLocation(B.p, 'aD') };
+  function bindGalaxy(buf) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.b);
+    gl.vertexAttribPointer(gA.aP, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(gA.aC, 3, gl.FLOAT, false, 36, 12);
+    gl.vertexAttribPointer(gA.aM, 3, gl.FLOAT, false, 36, 24);
+  }
+
+  // ---------- sizing & input ----------
+  let W = 0, H = 0, dpr = 1;
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.floor(innerWidth * dpr); H = Math.floor(innerHeight * dpr);
+    canvas.width = W; canvas.height = H;
+    gl.viewport(0, 0, W, H);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const mouse = { x: 0, y: 0, sx: 0, sy: 0, cx: 10, cy: 10, tx: 10, ty: 10 };
+  const click = { x: 10, y: 10, at: -100 };
+  addEventListener('pointermove', e => {
+    mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = e.clientY / innerHeight * 2 - 1;
+    mouse.tx = mouse.x; mouse.ty = -mouse.y;
+    if (mouse.cx > 5) { mouse.cx = mouse.tx; mouse.cy = mouse.ty; }
+  }, { passive: true });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { mouse.tx = mouse.cx = 10; mouse.ty = mouse.cy = 10; } });
+  addEventListener('pointerdown', e => {
+    click.x = e.clientX / innerWidth * 2 - 1; click.y = -(e.clientY / innerHeight * 2 - 1); click.at = t;
+  });
+
+  // ---------- render loop ----------
+  const F = 1 / Math.tan((50 * Math.PI / 180) / 2);
+  const spin = reduceMotion ? 0.004 : 0.028;
+  let t = 0, last = performance.now(), start = last;
+
+  gl.clearColor(0, 0, 0, 0);
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now; t += dt;
+    const fade = Math.min(1, (now - start) / 2600);
+    const ease = 1 - Math.pow(1 - fade, 3);
+    mouse.sx += (mouse.x - mouse.sx) * 0.03;
+    mouse.sy += (mouse.y - mouse.sy) * 0.03;
+
+    const aspect = W / H;
+    const dist = (aspect >= 1 ? 1.95 : 2.0 + (1 - aspect) * 1.6) + (1 - ease) * 0.6;
+
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // background stars
+    gl.useProgram(B.p);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform1f(B.u.uT, t); gl.uniform1f(B.u.uFade, ease); gl.uniform1f(B.u.uDpr, dpr);
+    gl.uniform2f(B.u.uPar, -mouse.sx, mouse.sy);
+    mouse.cx += (mouse.tx - mouse.cx) * 0.12; mouse.cy += (mouse.ty - mouse.cy) * 0.12;
+    gl.uniform2f(B.u.uMouse, mouse.cx, mouse.cy);
+    gl.uniform1f(B.u.uAspect, aspect);
+    gl.uniform3f(B.u.uClick, click.x, click.y, t - click.at);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
+    gl.enableVertexAttribArray(bA.aP); gl.enableVertexAttribArray(bA.aD);
+    gl.vertexAttribPointer(bA.aP, 2, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(bA.aD, 4, gl.FLOAT, false, 24, 8);
+    gl.drawArrays(gl.POINTS, 0, nBg);
+    gl.disableVertexAttribArray(bA.aP); gl.disableVertexAttribArray(bA.aD);
+
+    // galaxy
+    gl.useProgram(G.p);
+    gl.uniform1f(G.u.uT, t);
+    gl.uniform1f(G.u.uAspect, aspect);
+    gl.uniform1f(G.u.uF, F);
+    gl.uniform1f(G.u.uScale, H * F * 0.5);
+    gl.uniform1f(G.u.uTilt, 1.12 + mouse.sy * 0.06);
+    gl.uniform1f(G.u.uRoll, -0.42 + mouse.sx * 0.05);
+    gl.uniform1f(G.u.uDist, dist);
+    gl.uniform1f(G.u.uFade, ease);
+    gl.uniform1f(G.u.uSpin, spin);
+    gl.enableVertexAttribArray(gA.aP); gl.enableVertexAttribArray(gA.aC); gl.enableVertexAttribArray(gA.aM);
+
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.uniform1f(G.u.uKind, 1); bindGalaxy(glowBuf); gl.drawArrays(gl.POINTS, 0, glowBuf.count);
+    gl.uniform1f(G.u.uKind, 0); bindGalaxy(starBuf); gl.drawArrays(gl.POINTS, 0, starBuf.count);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(G.u.uKind, 2); bindGalaxy(dustBuf); gl.drawArrays(gl.POINTS, 0, dustBuf.count);
+
+    gl.disableVertexAttribArray(gA.aP); gl.disableVertexAttribArray(gA.aC); gl.disableVertexAttribArray(gA.aM);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+
+// ---------- star cursor with sparkle trail ----------
+(() => {
+  const c = document.getElementById('cursor');
+  const ctx = c.getContext('2d');
+  const fine = matchMedia('(pointer: fine)').matches;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let dpr = 1, visible = false;
+  const pos = { x: -100, y: -100 }, ring = { x: -100, y: -100 };
+  let lastX = null, lastY = null, pressed = 0;
+  const parts = [];
+  const COLORS = ['255,255,255', '190,210,255', '255,200,230', '210,190,255'];
+
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+  }
+  addEventListener('resize', resize); resize();
+
+  function spawn(x, y, n, speed, life) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = speed * (0.3 + Math.random());
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, age: 0,
+        size: 0.6 + Math.random() * 1.8, col: COLORS[(Math.random() * COLORS.length) | 0] });
+    }
+  }
+
+  addEventListener('pointermove', e => {
+    pos.x = e.clientX; pos.y = e.clientY;
+    if (!visible) { ring.x = pos.x; ring.y = pos.y; visible = true; }
+    if (lastX !== null && !reduce) {
+      const moved = Math.hypot(pos.x - lastX, pos.y - lastY);
+      spawn(pos.x, pos.y, Math.min(4, Math.floor(moved / 7)), 0.35, 60 + Math.random() * 40);
+    }
+    lastX = pos.x; lastY = pos.y;
+  }, { passive: true });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { visible = false; lastX = null; } });
+  addEventListener('pointerdown', e => {
+    pressed = 1;
+    if (!reduce) spawn(e.clientX, e.clientY, 36, 2.6, 70 + Math.random() * 30);
+  });
+
+  function star(x, y, r, alpha) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 5);
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(0.18, `rgba(200,215,255,${alpha * 0.55})`);
+    g.addColorStop(1, 'rgba(120,150,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r * 5, 0, Math.PI * 2); ctx.fill();
+    // four-point diffraction spikes
+    ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.7})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - r * 4, y); ctx.lineTo(x + r * 4, y);
+    ctx.moveTo(x, y - r * 4); ctx.lineTo(x, y + r * 4);
+    ctx.stroke();
+  }
+
+  function frame() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    ctx.globalCompositeOperation = 'lighter';
+
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.age++; p.x += p.vx; p.y += p.vy; p.vx *= 0.96; p.vy *= 0.96; p.vy += 0.004;
+      const k = 1 - p.age / p.life;
+      if (k <= 0) { parts.splice(i, 1); continue; }
+      const tw = 0.6 + 0.4 * Math.sin(p.age * 0.4 + i);
+      ctx.fillStyle = `rgba(${p.col},${k * tw})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size * k + 0.3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    if (fine && visible) {
+      ring.x += (pos.x - ring.x) * 0.16; ring.y += (pos.y - ring.y) * 0.16;
+      pressed *= 0.9;
+      ctx.strokeStyle = 'rgba(200,215,255,0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(ring.x, ring.y, 16 - pressed * 6, 0, Math.PI * 2); ctx.stroke();
+      star(pos.x, pos.y, 2.2 + pressed * 1.5, 0.95);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
