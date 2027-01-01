@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Artic Skulk — Coming Soon</title>
 <meta name="description" content="Artic Skulk — coming soon.">
-<meta name="theme-color" content="#02030a">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2302030a'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23fff3dc'/%3E%3Cpath d='M32 14c12 0 20 8 18 18M32 50c-12 0-20-8-18-18' stroke='%239bb8ff' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,21 +15,13 @@
   html, body { height: 100%; }
   body {
     overflow: hidden;
-    background:
-      radial-gradient(ellipse 60% 45% at 18% 25%, rgba(88, 48, 150, 0.22), transparent 70%),
-      radial-gradient(ellipse 55% 50% at 85% 78%, rgba(24, 70, 150, 0.20), transparent 70%),
-      radial-gradient(ellipse 40% 30% at 70% 15%, rgba(150, 50, 110, 0.10), transparent 70%),
-      #02030a;
+    background: #000;
     color: #fff;
     -webkit-font-smoothing: antialiased;
   }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #cursor { z-index: 2; pointer-events: none; }
   @media (pointer: fine) { html, body { cursor: none; } }
-  .vignette {
-    position: fixed; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse 85% 85% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.65) 100%);
-  }
   main {
     position: relative; z-index: 1;
     height: 100%; height: 100svh;
@@ -66,7 +58,7 @@
 </head>
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
-<div class="vignette" aria-hidden="true"></div>
+<canvas id="milky" aria-hidden="true"></canvas>
 <main>
   <h1 class="brand">Artic Skulk</h1>
   <p class="soon">Coming Soon</p>
@@ -74,306 +66,458 @@
 <canvas id="cursor" aria-hidden="true"></canvas>
 
 <script>
+// ---------- Galaxy starfield background (vanilla port of the Galaxy React component) ----------
 (() => {
-  const canvas = document.getElementById('sky');
-  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance' });
-  if (!gl) return; // CSS nebula background remains as a fallback
+  const S = {
+    focal: [0.5, 0.5], rotation: [1.0, 0.0],
+    density: 1, glowIntensity: 0.3, flareIntensity: 1, starSpeed: 0.12,
+    mouseRepulsion: true, clickWarp: true, hueShift: 140, saturation: 0,
+    starSize: 1, twinkleIntensity: 0.3, speed: 0.5, rotationSpeed: 0.0,
+    layers: 4, reverse: false, repulsionStrength: 2, mouseInteraction: true,
+    intro: true, autoCenterRepulsion: 0, opacity: 1
+  };
+  const MAX_LAYERS = 8, MAX_COLORS = 4, INTRO_SECONDS = 2.2;
 
-  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const VERTEX = `#version 300 es
+in vec2 aPosition;
+void main() {
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}`;
+
+  const FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+uniform float uTime;
+uniform vec2 uResolution;
+uniform vec2 uFocal;
+uniform vec2 uRotation;
+uniform float uGloss;
+uniform float uDepth;
+uniform float uDensity;
+uniform float uHueShift;
+uniform float uSpeed;
+uniform vec2 uMouse;
+uniform float uStarGlow;
+uniform float uFlareGain;
+uniform float uSquash;
+uniform float uSaturation;
+uniform float uMouseRepulsion;
+uniform float uTwinkleIntensity;
+uniform float uRotationAngle;
+uniform float uRepulsionStrength;
+uniform float uMouseActiveFactor;
+uniform float uAutoCenterRepulsion;
+uniform int uLayers;
+uniform vec3 uColors[${MAX_COLORS}];
+uniform int uColorCount;
+uniform float uWarp;
+uniform float uReveal;
+uniform float uOpacity;
+out vec4 outColor;
+
+#define STAR_COLOR_CUTOFF 0.2
+#define MAT45 mat2(0.7071, -0.7071, 0.7071, 0.7071)
+#define PERIOD 3.0
+
+float Hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float tri(float x) { return abs(fract(x) * 2.0 - 1.0); }
+float tris(float x) { float t = fract(x); return 1.0 - smoothstep(0.0, 1.0, abs(2.0 * t - 1.0)); }
+float trisn(float x) { float t = fract(x); return 2.0 * (1.0 - smoothstep(0.0, 1.0, abs(2.0 * t - 1.0))) - 1.0; }
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+float Star(vec2 uv, float flare, vec2 radial, float invReach) {
+#ifdef WARP
+  float along = dot(uv, radial);
+  float d = sqrt(max(dot(uv, uv) - uSquash * along * along, 0.0));
+#else
+  float d = length(uv);
+#endif
+  float m = uStarGlow / d;
+  float rays = smoothstep(0.0, 1.0, 1.0 - abs(uv.x * uv.y * 1000.0));
+  m += rays * flare * uFlareGain;
+  uv *= MAT45;
+  rays = smoothstep(0.0, 1.0, 1.0 - abs(uv.x * uv.y * 1000.0));
+  m += rays * 0.3 * flare * uFlareGain;
+  m *= smoothstep(1.0, 0.2, d * invReach);
+#ifdef WARP
+  m *= mix(1.0, smoothstep(1.0, 0.55, length(uv) * invReach), min(uWarp * 4.0, 1.0));
+#endif
+  return m;
+}
+
+vec3 StarLayer(vec2 uv, vec2 radial, vec2 repelAt, float pushCells, float spread) {
+  vec3 col = vec3(0.0);
+  vec2 gv = fract(uv) - 0.5;
+  vec2 id = floor(uv);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 offset = vec2(float(x), float(y));
+      vec2 si = id + offset;
+      float seed = Hash21(si);
+      float size = fract(seed * 345.32);
+      float glossLocal = tri(uGloss / (PERIOD * seed + 1.0));
+      float flareSize = smoothstep(0.9, 1.0, size) * glossLocal;
+
+#ifdef PALETTE
+      float pick = Hash21(si + 7.0) * float(uColorCount);
+      vec3 base = uColors[int(min(floor(pick), float(uColorCount - 1)))];
+#else
+      float red = smoothstep(STAR_COLOR_CUTOFF, 1.0, Hash21(si + 1.0)) + STAR_COLOR_CUTOFF;
+      float blu = smoothstep(STAR_COLOR_CUTOFF, 1.0, Hash21(si + 3.0)) + STAR_COLOR_CUTOFF;
+      float grn = min(red, blu) * seed;
+      vec3 base = vec3(red, grn, blu);
+      float hue = atan(base.g - base.r, base.b - base.r) / (2.0 * 3.14159) + 0.5;
+      hue = fract(hue + uHueShift / 360.0);
+      float sat = length(base - vec3(dot(base, vec3(0.299, 0.587, 0.114)))) * uSaturation;
+      float val = max(max(base.r, base.g), base.b);
+      base = hsv2rgb(vec3(hue, sat, val));
+#endif
+
+      vec2 pad = vec2(tris(seed * 34.0 + uTime * uSpeed / 10.0), tris(seed * 38.0 + uTime * uSpeed / 30.0)) - 0.5;
+      vec2 shift = vec2(0.0);
+      float invReach = 1.0;
+#ifdef REPEL
+      vec2 away = si + 0.5 + pad - repelAt;
+      float dist = length(away);
+      float q = dist * spread;
+      float cells = pushCells * exp(-q * q);
+      float moved = cells * inversesqrt(1.0 + cells * cells * 2.78);
+      shift = away * (moved / max(dist, 0.0001));
+      invReach = 1.0 / (1.0 - moved);
+#endif
+      float star = Star(gv - offset - pad - shift, flareSize, radial, invReach);
+      float twinkle = trisn(uTime * uSpeed + seed * 6.2831) * 0.5 + 1.0;
+      twinkle = mix(1.0, twinkle, uTwinkleIntensity);
+      col += star * twinkle * size * base;
+    }
+  }
+  return col;
+}
+
+void main() {
+  vec2 focalPx = uFocal * uResolution;
+  vec2 uv = (gl_FragCoord.xy - focalPx) / uResolution.y;
+  vec2 mouseNorm = uMouse - vec2(0.5);
+
+  vec2 repelAt = vec2(0.0);
+  float strength = 0.0;
+  float push = 0.0;
+  if (uAutoCenterRepulsion > 0.0) {
+    strength = uAutoCenterRepulsion;
+    push = strength * 0.05;
+  } else if (uMouseRepulsion > 0.5) {
+    repelAt = (uMouse * uResolution - focalPx) / uResolution.y;
+    strength = max(uRepulsionStrength, 0.0);
+    push = strength * 0.05 * uMouseActiveFactor;
+  } else {
+    uv += mouseNorm * 0.1 * uMouseActiveFactor;
+  }
+  float radius = 0.16 + 0.04 * strength;
+
+  vec2 radial = length(uv) > 0.0001 ? normalize(uv) : vec2(1.0, 0.0);
+  float angle = uRotationAngle;
+  mat2 rotA = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+  mat2 rotB = mat2(uRotation.x, -uRotation.y, uRotation.y, uRotation.x);
+  uv = rotB * (rotA * uv);
+  radial = rotB * (rotA * radial);
+  repelAt = rotB * (rotA * repelAt);
+
+  vec3 col = vec3(0.0);
+  float layers = float(uLayers);
+  for (int k = 0; k < ${MAX_LAYERS}; k++) {
+    if (k >= uLayers) break;
+    float i = float(k) / layers;
+    float depth = fract(i + uDepth);
+    float scale = mix(20.0 * uDensity, 0.5 * uDensity, depth);
+    float fade = depth * smoothstep(1.0, 0.9, depth);
+    vec2 offset = vec2(i * 453.32);
+    col += StarLayer(uv * scale + offset, radial, repelAt * scale + offset, push * scale, 1.0 / (scale * radius)) * fade;
+  }
+  col *= uReveal;
+
+  float alpha = min(smoothstep(0.0, 0.3, length(col)), 1.0) * uOpacity;
+  outColor = vec4(col * alpha, alpha);
+}`;
+
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const canvas = document.getElementById('sky');
+  const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+  if (!gl) return;
+
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  const programs = new Map();
+  const startProgram = (repel, warp) => {
+    const defines = `${repel ? '#define REPEL\n' : ''}${warp ? '#define WARP\n' : ''}`;
+    const program = gl.createProgram();
+    const vs = gl.createShader(gl.VERTEX_SHADER), fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(vs, VERTEX);
+    gl.shaderSource(fs, FRAGMENT.replace('\n', `\n${defines}`));
+    gl.compileShader(vs); gl.compileShader(fs);
+    gl.attachShader(program, vs); gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, 'aPosition');
+    gl.linkProgram(program);
+    gl.deleteShader(vs); gl.deleteShader(fs);
+    return program;
+  };
+  const finishProgram = program => {
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(program)); return null; }
+    const uniforms = {};
+    const n = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+      const info = gl.getActiveUniform(program, i);
+      if (info) uniforms[info.name.replace('[0]', '')] = gl.getUniformLocation(program, info.name);
+    }
+    return { program, uniforms };
+  };
+  const entry = (repel, warp) => {
+    const key = (repel ? 2 : 0) + (warp ? 1 : 0);
+    let found = programs.get(key);
+    if (!found) { found = { program: startProgram(repel, warp), linked: null, done: false }; programs.set(key, found); }
+    return found;
+  };
+  const variant = (repel, warp, wait) => {
+    const found = entry(repel, warp);
+    if (!found.done) {
+      if (!wait && parallel && !gl.getProgramParameter(found.program, parallel.COMPLETION_STATUS_KHR)) return null;
+      found.linked = finishProgram(found.program);
+      found.done = true;
+    }
+    return found.linked;
+  };
+  if (!variant(false, false, true)) return;
+  // warm up the other variants in the background
+  entry(false, true); entry(true, false); entry(true, true);
+
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const colors = new Float32Array(MAX_COLORS * 3);
+  const pointer = { x: 0.5, y: 0.5, inside: false };
+  const state = { time: 0, gloss: 0, depth: 0, angle: 0, mx: 0.5, my: 0.5, active: 0, boost: 0, reveal: S.intro && !reduce ? 0 : 1 };
+  let last = 0;
+
+  function render() {
+    const repel = S.autoCenterRepulsion > 0 || (S.mouseRepulsion && S.repulsionStrength > 0 && state.active > 0);
+    const warp = state.boost > 0;
+    const base = variant(false, false, true);
+    const p = (repel || warp ? variant(repel, warp, false) : null) || base;
+    const u = p.uniforms;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(p.program);
+    gl.bindVertexArray(vao);
+    gl.uniform1f(u.uTime, state.time);
+    gl.uniform2f(u.uResolution, canvas.width, canvas.height);
+    gl.uniform2f(u.uFocal, S.focal[0], S.focal[1]);
+    gl.uniform2f(u.uRotation, S.rotation[0], S.rotation[1]);
+    gl.uniform1f(u.uGloss, state.gloss);
+    gl.uniform1f(u.uDepth, state.depth);
+    gl.uniform1f(u.uDensity, S.density);
+    gl.uniform1f(u.uHueShift, S.hueShift);
+    gl.uniform1f(u.uSpeed, S.speed);
+    gl.uniform2f(u.uMouse, state.mx, state.my);
+    const stretch = 1 + state.boost * 5;
+    gl.uniform1f(u.uStarGlow, (0.05 * S.glowIntensity * S.starSize) / Math.pow(stretch, 0.6));
+    gl.uniform1f(u.uFlareGain, S.glowIntensity * S.flareIntensity);
+    gl.uniform1f(u.uSquash, 1 - 1 / (stretch * stretch));
+    gl.uniform1f(u.uSaturation, S.saturation);
+    gl.uniform1f(u.uMouseRepulsion, S.mouseRepulsion ? 1 : 0);
+    gl.uniform1f(u.uTwinkleIntensity, S.twinkleIntensity);
+    gl.uniform1f(u.uRotationAngle, state.angle);
+    gl.uniform1f(u.uRepulsionStrength, S.repulsionStrength);
+    gl.uniform1f(u.uMouseActiveFactor, state.active);
+    gl.uniform1f(u.uAutoCenterRepulsion, S.autoCenterRepulsion);
+    gl.uniform1i(u.uLayers, S.layers);
+    if (u.uColors) gl.uniform3fv(u.uColors, colors);
+    gl.uniform1i(u.uColorCount, 0);
+    gl.uniform1f(u.uWarp, state.boost);
+    const fade = Math.min(1, state.reveal / 0.35);
+    gl.uniform1f(u.uReveal, fade * fade * (3 - 2 * fade));
+    gl.uniform1f(u.uOpacity, S.opacity);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (document.hidden) { last = 0; return; }
+    const dt = last ? clamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
+    last = now;
+    const motion = reduce ? 0 : 1;
+    if (S.intro && !reduce && state.reveal < 1) {
+      state.reveal = Math.min(1, state.reveal + dt / INTRO_SECONDS);
+      state.boost = Math.max(state.boost, Math.pow(1 - state.reveal, 2) * 1.4);
+    }
+    const flight = (S.starSpeed / 10) * (S.reverse ? -1 : 1);
+    state.time += dt * motion;
+    state.gloss += dt * flight * motion;
+    state.depth += dt * flight * S.speed * motion * (1 + state.boost * 14);
+    state.angle += dt * S.rotationSpeed * motion;
+    state.boost *= Math.exp(-dt * 1.3);
+    if (state.boost < 0.001) state.boost = 0;
+
+    const follow = 1 - Math.exp(-dt / 0.325);
+    const engaged = S.mouseInteraction && pointer.inside && !reduce;
+    if (engaged) { state.mx += (pointer.x - state.mx) * follow; state.my += (pointer.y - state.my) * follow; }
+    const target = engaged ? 1 : 0;
+    state.active += (target - state.active) * follow;
+    if (Math.abs(target - state.active) < 0.001) state.active = target;
+    render();
+  }
+
+  function resize() {
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(innerWidth * ratio));
+    canvas.height = Math.max(1, Math.round(innerHeight * ratio));
+  }
+  const locate = e => {
+    pointer.inside = true;
+    pointer.x = e.clientX / Math.max(1, innerWidth);
+    pointer.y = 1 - e.clientY / Math.max(1, innerHeight);
+  };
+  addEventListener('resize', resize);
+  addEventListener('pointermove', locate, { passive: true });
+  addEventListener('pointerdown', e => {
+    locate(e);
+    if (S.clickWarp && !reduce) state.boost = Math.min(1.6, state.boost + 1);
+  }, { passive: true });
+  const leave = () => { pointer.inside = false; };
+  addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') leave(); }, { passive: true });
+  addEventListener('pointercancel', leave, { passive: true });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) leave(); });
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+
+// ---------- close-up rotating galaxy (fine dust particles, slow and calm) ----------
+(() => {
+  const canvas = document.getElementById('milky');
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false });
+  if (!gl) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const small = Math.min(screen.width, screen.height) < 700;
-  const TAU = Math.PI * 2;
-  const rand = Math.random;
+  const TAU = Math.PI * 2, rand = Math.random;
   const gauss = () => { let u = 0, v = 0; while (!u) u = rand(); while (!v) v = rand(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); };
 
-  // ---------- shaders ----------
-  const galaxyVS = `
+  const VS = `
     precision highp float;
     attribute vec3 aP;   // radius, angle, height
-    attribute vec3 aC;   // colour
-    attribute vec3 aM;   // size, intensity, seed
-    uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uSpin;
-    uniform mediump float uKind;
+    attribute vec4 aM;   // size, alpha, warmth, seed
+    uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uDpr;
+    uniform vec2 uOffset;
     varying vec3 vC; varying float vA;
     void main() {
       float r = aP.x;
-      float a = aP.y + uSpin * (1.0 + 0.9 / (1.0 + r * 5.0)) * uT;
+      float a = aP.y + uT * 0.018 * (1.0 + 0.6 / (1.0 + r * 3.0));
       vec3 p = vec3(r * cos(a), aP.z, r * sin(a));
       float ct = cos(uTilt), st = sin(uTilt);
       p = vec3(p.x, p.y * ct - p.z * st, p.y * st + p.z * ct);
       float cr = cos(uRoll), sr = sin(uRoll);
       p.xy = vec2(p.x * cr - p.y * sr, p.x * sr + p.y * cr);
       float z = uDist - p.z;
-      gl_Position = vec4(p.x * uF / uAspect, p.y * uF, 0.0, z);
-      float s = aM.x * uScale / z;
-      float sc = clamp(s, 1.0, 900.0);
-      float tw = uKind < 0.5 ? 0.82 + 0.18 * sin(uT * (1.2 + fract(aM.z * 7.0) * 3.0) + aM.z * 40.0) : 1.0;
-      vA = aM.y * uFade * tw * min(1.0, (s * s) / (sc * sc));
+      if (z < 0.08) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+      gl_Position = vec4((p.x * uF / z + uOffset.x) / uAspect, p.y * uF / z + uOffset.y, 0.0, 1.0);
+      float s = aM.x * uDpr * (uScale / z);
+      float sc = clamp(s, 1.0, 6.0 * uDpr);
+      float tw = 0.85 + 0.15 * sin(uT * (0.5 + aM.w * 1.5) + aM.w * 50.0);
+      vA = aM.y * uFade * tw * min(1.0, s * s / (sc * sc)) * smoothstep(0.08, 0.35, z);
+      vC = mix(vec3(0.80, 0.80, 0.82), vec3(1.0, 0.88, 0.68), aM.z);
       gl_PointSize = sc;
-      vC = aC;
     }`;
-  const galaxyFS = `
+  const FS = `
     precision mediump float;
-    uniform float uKind;
     varying vec3 vC; varying float vA;
     void main() {
       vec2 c = gl_PointCoord * 2.0 - 1.0;
       float d = dot(c, c);
       if (d > 1.0) discard;
-      float f = uKind < 0.5 ? exp(-d * 5.5) : exp(-d * 3.2) * (1.0 - d);
-      float a = f * vA;
-      if (uKind > 1.5) gl_FragColor = vec4(0.0, 0.0, 0.0, a);
-      else gl_FragColor = vec4(vC * a, a);
-    }`;
-  const bgVS = `
-    precision highp float;
-    attribute vec2 aP;
-    attribute vec4 aD;  // size(px), brightness, seed, temperature
-    uniform float uT, uFade, uDpr, uAspect;
-    uniform vec2 uPar, uMouse;
-    uniform vec3 uClick; // x, y, seconds since click
-    varying vec3 vC; varying float vA; varying float vSpike;
-    void main() {
-      vec2 p = aP + uPar * (0.3 + aD.y) * 0.02;
-      // cursor: stars drift away from the pointer and light up around it
-      vec2 d = p - uMouse; d.x *= uAspect;
-      float dist = length(d) + 1e-4;
-      vec2 dir = d / dist; dir.x /= uAspect;
-      float near = exp(-dist * dist / 0.035);
-      p += dir * near * 0.07;
-      // click: an expanding shock-wave ring
-      vec2 dc = p - uClick.xy; dc.x *= uAspect;
-      float dcl = length(dc) + 1e-4;
-      vec2 dirc = dc / dcl; dirc.x /= uAspect;
-      float ring = exp(-pow(dcl - uClick.z * 1.1, 2.0) / 0.006) * exp(-uClick.z * 1.4);
-      p += dirc * ring * 0.06;
-      gl_Position = vec4(p, 0.0, 1.0);
-      float tw = 0.65 + 0.35 * sin(uT * (0.6 + fract(aD.z * 13.0) * 2.4) + aD.z * 60.0);
-      vA = aD.y * tw * uFade * (1.0 + near * 2.2 + ring * 3.0);
-      vC = mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.86, 0.7), aD.w);
-      vSpike = aD.x > 4.5 ? 1.0 : 0.0;
-      gl_PointSize = aD.x * uDpr * (1.0 + near * 0.8 + ring * 0.8);
-    }`;
-  const bgFS = `
-    precision mediump float;
-    varying vec3 vC; varying float vA; varying float vSpike;
-    void main() {
-      vec2 c = gl_PointCoord * 2.0 - 1.0;
-      float d = dot(c, c);
-      float f = exp(-d * 9.0);
-      f += vSpike * 0.5 * (exp(-abs(c.x) * 28.0) * exp(-abs(c.y) * 3.5) + exp(-abs(c.y) * 28.0) * exp(-abs(c.x) * 3.5));
-      float a = clamp(f * vA, 0.0, 1.0);
+      float a = exp(-d * 4.0) * vA;
       gl_FragColor = vec4(vC * a, a);
     }`;
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  const U = n => gl.getUniformLocation(prog, n);
 
-  function program(vs, fs) {
-    const p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      gl.attachShader(p, s);
+  // particles: broad, open spiral arms of fine dust + a bright inner bar streak
+  const N = small ? 90000 : 220000;
+  const data = new Float32Array(N * 7);
+  const PITCH = 2.6, R0 = 0.18;
+  const armAngle = (arm, r) => arm * Math.PI - PITCH * Math.log(Math.max(r, R0) / R0);
+  for (let i = 0; i < N; i++) {
+    let r, a, h, size = 0.0034 + Math.pow(rand(), 6) * 0.007, alpha, warm = 0.35 + rand() * 0.65;
+    const pick = rand();
+    if (pick < 0.06) {            // inner bar: a thin bright streak
+      const x = gauss() * 0.16, z = gauss() * 0.018;
+      r = Math.hypot(x, z); a = Math.atan2(z, x) + 0.6; h = gauss() * 0.01;
+      alpha = 0.9 + rand() * 0.3; warm = 0.7 + rand() * 0.3;
+    } else if (pick < 0.78) {     // arms
+      r = R0 * 0.9 + -Math.log(1 - rand() * 0.97) * 0.42;
+      const w = (0.10 + 0.13 * r) * gauss();
+      a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.15);
+      h = gauss() * 0.035;
+      alpha = 0.55 + rand() * 0.45;
+    } else {                      // diffuse disc between arms
+      r = 0.1 + -Math.log(1 - rand() * 0.97) * 0.5;
+      a = rand() * TAU; h = gauss() * 0.05;
+      alpha = 0.22 + rand() * 0.25;
     }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    const u = {};
-    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
-    return { p, u };
+    data.set([r, a, h, size, alpha, warm, rand()], i * 7);
   }
-  const G = program(galaxyVS, galaxyFS);
-  const B = program(bgVS, bgFS);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const aP = gl.getAttribLocation(prog, 'aP'), aM = gl.getAttribLocation(prog, 'aM');
+  gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aM);
+  gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0);
+  gl.vertexAttribPointer(aM, 4, gl.FLOAT, false, 28, 12);
 
-  // ---------- galaxy generation ----------
-  const ARMS = 2, PITCH = 3.3, R0 = 0.1;
-  const armAngle = (arm, r) => arm * (TAU / ARMS) - PITCH * Math.log(Math.max(r, R0) / R0);
-  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  let dpr = 1;
+  const resize = () => { dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr; };
+  addEventListener('resize', resize); resize();
+  const m = { x: 0, y: 0, sx: 0, sy: 0 };
+  addEventListener('pointermove', e => { m.x = e.clientX / innerWidth - 0.5; m.y = e.clientY / innerHeight - 0.5; }, { passive: true });
 
-  const WARM = [1.0, 0.82, 0.58], CREAM = [1.0, 0.93, 0.82], WHITE = [1, 1, 1];
-  const BLUE = [0.62, 0.75, 1.0], DEEPBLUE = [0.42, 0.55, 1.0], PINK = [1.0, 0.42, 0.64], VIOLET = [0.62, 0.45, 1.0];
-
-  function build(fill) {
-    const out = [];
-    const push = (r, a, h, c, size, alpha) => out.push(r, a, h, c[0], c[1], c[2], size, alpha, rand());
-    fill(push);
-    return new Float32Array(out);
-  }
-
-  const N = small ? 45000 : 110000;
-  const stars = build(push => {
-    // disc + arms
-    const nDisc = Math.floor(N * 0.74);
-    for (let i = 0; i < nDisc; i++) {
-      const inArm = rand() > 0.32;
-      const r = Math.min(1.2, -Math.log(1 - rand() * 0.985) * 0.3 + 0.03);
-      let a;
-      if (inArm) {
-        const w = (0.075 + 0.085 * r) * gauss();
-        a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.1);
-      } else a = rand() * TAU;
-      const h = gauss() * 0.018 * (1.25 - r * 0.6);
-      const inner = Math.max(0, 1 - r / 0.35);
-      let c = inArm ? mix(BLUE, WHITE, rand() * 0.6) : mix(CREAM, BLUE, rand() * 0.35);
-      c = mix(c, WARM, inner * 0.75);
-      const bright = Math.pow(rand(), 7);
-      let size = 0.0028 + bright * 0.011;
-      let alpha = (inArm ? 0.95 : 0.45) * (0.5 + rand() * 0.5);
-      if (inArm && rand() < 0.013 && r > 0.2) { c = PINK; size = 0.011; alpha = 0.6; }
-      else if (inArm && rand() < 0.02) { c = DEEPBLUE; size *= 1.6; alpha = 0.85; }
-      push(r, a, h, c, size, alpha);
-    }
-    // bulge
-    const nBulge = Math.floor(N * 0.2);
-    for (let i = 0; i < nBulge; i++) {
-      const s = 0.055 + 0.05 * Math.pow(rand(), 2);
-      const x = gauss() * s, y = gauss() * s * 0.6, z = gauss() * s;
-      const c = mix(WARM, CREAM, rand() * 0.7);
-      push(Math.hypot(x, z), Math.atan2(z, x), y, c, 0.0026 + Math.pow(rand(), 8) * 0.006, 0.16 + rand() * 0.14);
-    }
-    // sparse halo
-    const nHalo = N - nDisc - nBulge;
-    for (let i = 0; i < nHalo; i++) {
-      const r = 0.2 + rand() * 1.3;
-      push(r * Math.sqrt(rand()), rand() * TAU, gauss() * 0.25, mix(CREAM, BLUE, rand()), 0.0025 + rand() * 0.003, 0.18 + rand() * 0.2);
-    }
-  });
-
-  const glows = build(push => {
-    push(0, 0, 0, [1.0, 0.86, 0.66], 0.32, 0.55);
-    push(0, 0, 0, [1.0, 0.78, 0.55], 0.75, 0.22);
-    push(0, 0, 0, [0.95, 0.75, 0.6], 1.6, 0.08);
-    push(0, 0, 0, [0.55, 0.6, 1.0], 3.0, 0.035);
-    const n = small ? 320 : 650;
-    for (let i = 0; i < n; i++) {
-      const r = 0.12 + Math.pow(rand(), 0.8) * 0.95;
-      const a = armAngle(rand() < 0.5 ? 0 : 1, r) + gauss() * 0.06 / Math.max(r, 0.15);
-      const pick = rand();
-      const c = pick < 0.55 ? mix(DEEPBLUE, BLUE, rand()) : pick < 0.8 ? VIOLET : PINK;
-      const pinkBoost = c === PINK ? 1.5 : 1;
-      push(r, a, gauss() * 0.01, c, 0.08 + rand() * 0.16, (0.07 + rand() * 0.05) * pinkBoost * (1.1 - r * 0.5));
-    }
-  });
-
-  const dust = build(push => {
-    const n = small ? 700 : 1400;
-    for (let i = 0; i < n; i++) {
-      const r = 0.13 + Math.pow(rand(), 0.9) * 0.8;
-      const w = 0.075 + 0.085 * r;
-      const a = armAngle(rand() < 0.5 ? 0 : 1, r) + (w * 0.9 + gauss() * w * 0.35) / Math.max(r, 0.1);
-      push(r, a, gauss() * 0.006, [0, 0, 0], 0.03 + rand() * 0.06, 0.14 + rand() * 0.12);
-    }
-  });
-
-  function upload(data) {
-    const b = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    return { b, count: data.length / 9 };
-  }
-  const starBuf = upload(stars), glowBuf = upload(glows), dustBuf = upload(dust);
-
-  // ---------- background starfield ----------
-  const nBg = small ? 1800 : 3600;
-  const bgData = new Float32Array(nBg * 6);
-  for (let i = 0; i < nBg; i++) {
-    const b = Math.pow(rand(), 3.2);
-    bgData.set([rand() * 2.2 - 1.1, rand() * 2.2 - 1.1, 1.6 + b * 4.5 + (rand() < 0.012 ? 4 : 0), 0.25 + b * 0.9, rand(), rand()], i * 6);
-  }
-  const bgBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, bgData, gl.STATIC_DRAW);
-
-  // ---------- attributes ----------
-  const gA = { aP: gl.getAttribLocation(G.p, 'aP'), aC: gl.getAttribLocation(G.p, 'aC'), aM: gl.getAttribLocation(G.p, 'aM') };
-  const bA = { aP: gl.getAttribLocation(B.p, 'aP'), aD: gl.getAttribLocation(B.p, 'aD') };
-  function bindGalaxy(buf) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf.b);
-    gl.vertexAttribPointer(gA.aP, 3, gl.FLOAT, false, 36, 0);
-    gl.vertexAttribPointer(gA.aC, 3, gl.FLOAT, false, 36, 12);
-    gl.vertexAttribPointer(gA.aM, 3, gl.FLOAT, false, 36, 24);
-  }
-
-  // ---------- sizing & input ----------
-  let W = 0, H = 0, dpr = 1;
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = Math.floor(innerWidth * dpr); H = Math.floor(innerHeight * dpr);
-    canvas.width = W; canvas.height = H;
-    gl.viewport(0, 0, W, H);
-  }
-  addEventListener('resize', resize);
-  resize();
-
-  const mouse = { x: 0, y: 0, sx: 0, sy: 0, cx: 10, cy: 10, tx: 10, ty: 10 };
-  const click = { x: 10, y: 10, at: -100 };
-  addEventListener('pointermove', e => {
-    mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = e.clientY / innerHeight * 2 - 1;
-    mouse.tx = mouse.x; mouse.ty = -mouse.y;
-    if (mouse.cx > 5) { mouse.cx = mouse.tx; mouse.cy = mouse.ty; }
-  }, { passive: true });
-  document.addEventListener('mouseout', e => { if (!e.relatedTarget) { mouse.tx = mouse.cx = 10; mouse.ty = mouse.cy = 10; } });
-  addEventListener('pointerdown', e => {
-    click.x = e.clientX / innerWidth * 2 - 1; click.y = -(e.clientY / innerHeight * 2 - 1); click.at = t;
-  });
-
-  // ---------- render loop ----------
-  const F = 1 / Math.tan((50 * Math.PI / 180) / 2);
-  const spin = reduceMotion ? 0.004 : 0.028;
-  let t = 0, last = performance.now(), start = last;
-
-  gl.clearColor(0, 0, 0, 0);
-  gl.disable(gl.DEPTH_TEST);
-  gl.enable(gl.BLEND);
-
+  gl.useProgram(prog);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const F = 1.6;
+  let t = 0, last = performance.now(); const t0 = last;
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now; t += dt;
-    const fade = Math.min(1, (now - start) / 2600);
-    const ease = 1 - Math.pow(1 - fade, 3);
-    mouse.sx += (mouse.x - mouse.sx) * 0.03;
-    mouse.sy += (mouse.y - mouse.sy) * 0.03;
-
-    const aspect = W / H;
-    const dist = (aspect >= 1 ? 1.95 : 2.0 + (1 - aspect) * 1.6) + (1 - ease) * 0.6;
-
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    // background stars
-    gl.useProgram(B.p);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.uniform1f(B.u.uT, t); gl.uniform1f(B.u.uFade, ease); gl.uniform1f(B.u.uDpr, dpr);
-    gl.uniform2f(B.u.uPar, -mouse.sx, mouse.sy);
-    mouse.cx += (mouse.tx - mouse.cx) * 0.12; mouse.cy += (mouse.ty - mouse.cy) * 0.12;
-    gl.uniform2f(B.u.uMouse, mouse.cx, mouse.cy);
-    gl.uniform1f(B.u.uAspect, aspect);
-    gl.uniform3f(B.u.uClick, click.x, click.y, t - click.at);
-    gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-    gl.enableVertexAttribArray(bA.aP); gl.enableVertexAttribArray(bA.aD);
-    gl.vertexAttribPointer(bA.aP, 2, gl.FLOAT, false, 24, 0);
-    gl.vertexAttribPointer(bA.aD, 4, gl.FLOAT, false, 24, 8);
-    gl.drawArrays(gl.POINTS, 0, nBg);
-    gl.disableVertexAttribArray(bA.aP); gl.disableVertexAttribArray(bA.aD);
-
-    // galaxy
-    gl.useProgram(G.p);
-    gl.uniform1f(G.u.uT, t);
-    gl.uniform1f(G.u.uAspect, aspect);
-    gl.uniform1f(G.u.uF, F);
-    gl.uniform1f(G.u.uScale, H * F * 0.5);
-    gl.uniform1f(G.u.uTilt, 1.12 + mouse.sy * 0.06);
-    gl.uniform1f(G.u.uRoll, -0.42 + mouse.sx * 0.05);
-    gl.uniform1f(G.u.uDist, dist);
-    gl.uniform1f(G.u.uFade, ease);
-    gl.uniform1f(G.u.uSpin, spin);
-    gl.enableVertexAttribArray(gA.aP); gl.enableVertexAttribArray(gA.aC); gl.enableVertexAttribArray(gA.aM);
-
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.uniform1f(G.u.uKind, 1); bindGalaxy(glowBuf); gl.drawArrays(gl.POINTS, 0, glowBuf.count);
-    gl.uniform1f(G.u.uKind, 0); bindGalaxy(starBuf); gl.drawArrays(gl.POINTS, 0, starBuf.count);
-    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniform1f(G.u.uKind, 2); bindGalaxy(dustBuf); gl.drawArrays(gl.POINTS, 0, dustBuf.count);
-
-    gl.disableVertexAttribArray(gA.aP); gl.disableVertexAttribArray(gA.aC); gl.disableVertexAttribArray(gA.aM);
     requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (!reduce) t += dt;
+    m.sx += (m.x - m.sx) * 0.02; m.sy += (m.y - m.sy) * 0.02;   // very gentle parallax
+    const fade = Math.min(1, (now - t0) / 3000), ease = fade * fade * (3 - 2 * fade);
+    const aspect = canvas.width / canvas.height;
+    const portrait = aspect < 1;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform1f(U('uT'), t + 40.0);
+    gl.uniform1f(U('uAspect'), aspect);
+    gl.uniform1f(U('uF'), F);
+    gl.uniform1f(U('uScale'), canvas.height / dpr * F * 0.5);
+    gl.uniform1f(U('uDpr'), dpr);
+    gl.uniform1f(U('uTilt'), 1.05 + m.sy * 0.03);
+    gl.uniform1f(U('uRoll'), 0.35 + m.sx * 0.03);
+    gl.uniform1f(U('uDist'), portrait ? 1.9 : 1.35);
+    gl.uniform2f(U('uOffset'), portrait ? 0.3 : aspect * 0.42, portrait ? -0.5 : -0.3);
+    gl.uniform1f(U('uFade'), ease);
+    gl.drawArrays(gl.POINTS, 0, N);
   }
   requestAnimationFrame(frame);
 })();
