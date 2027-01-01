@@ -477,13 +477,13 @@ void main() {
     if (pick < 0.16) {             // bulge + short bar
       const x = gauss() * 0.11, z = gauss() * 0.05;
       r = Math.hypot(x, z); a = Math.atan2(z, x); h = gauss() * 0.03;
-      alpha = 0.5 + rand() * 0.4; c = mix(WARM, CREAM, rand() * 0.7);
+      alpha = 0.16 + rand() * 0.14; c = mix(WARM, CREAM, rand() * 0.6);
     } else if (pick < 0.82) {      // arms
       r = R0 * 0.8 + -Math.log(1 - rand() * 0.975) * 0.3;
       const w = (0.07 + 0.09 * r) * gauss();
       a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.12);
       h = gauss() * 0.025 * (1.2 - r * 0.5);
-      alpha = 0.55 + rand() * 0.45;
+      alpha = (0.55 + rand() * 0.45) * Math.min(1, 0.25 + r * 2.5);
       c = mix(mix(BLUE, WHITE, rand() * 0.6), WARM, Math.max(0, 1 - r / 0.3) * 0.75);
       if (r > 0.2 && rand() < 0.015) { c = PINK; size = 0.009; alpha = 0.95; }
       else if (rand() < 0.02) { c = DEEPBLUE; size *= 1.5; alpha = 1.0; }
@@ -499,7 +499,7 @@ void main() {
   // nebula smoke along the arms, plus a soft core glow
   const NS = small ? 160 : 300;
   const smoke = new Float32Array((NS + 2) * STRIDE);
-  smoke.set([0, 0, 0, 0.55, 0.24, 0, 0.1, 1.0, 0.86, 0.66], 0);
+  smoke.set([0, 0, 0, 0.5, 0.16, 0, 0.1, 1.0, 0.8, 0.58], 0);
   smoke.set([0, 0, 0, 1.2, 0.08, 0, 0.3, 0.75, 0.6, 0.95], STRIDE);
   for (let i = 0; i < NS; i++) {
     const r = 0.15 + Math.pow(rand(), 0.8) * 0.95;
@@ -541,11 +541,11 @@ void main() {
     gl.uniform1f(U.uScale, canvas.height / dpr * F * 0.5);
     gl.uniform1f(U.uDpr, dpr);
     gl.uniform1f(U.uSpin, 0.045);
-    gl.uniform1f(U.uTilt, 1.0 + m.sy * 0.35);
-    gl.uniform1f(U.uRoll, -0.3 - m.sx * 0.3);
+    gl.uniform1f(U.uTilt, 0.3 + m.sy * 0.12);          // nearly edge-on: the sideways look
+    gl.uniform1f(U.uRoll, -0.2 - m.sx * 0.08);
     const wide = aspect >= 1.15;
-    gl.uniform1f(U.uDist, (wide ? 3.1 : F / (0.6 * Math.min(aspect, 1.15))) + (1 - ease) * 0.8);
-    gl.uniform2f(U.uOffset, wide ? -0.62 : 0.0, wide ? 0.0 : 0.55);
+    gl.uniform1f(U.uDist, (wide ? 2.7 : F / (0.82 * Math.min(aspect, 1.15))) + (1 - ease) * 0.8);
+    gl.uniform2f(U.uOffset, wide ? -0.63 : 0.0, wide ? 0.02 : 0.5);
     gl.uniform1f(U.uFade, ease);
     gl.uniform1f(U.uSmoke, 1); bind(smokeBuf); gl.drawArrays(gl.POINTS, 0, NS + 2);
     gl.uniform1f(U.uSmoke, 0); bind(starBuf); gl.drawArrays(gl.POINTS, 0, N);
