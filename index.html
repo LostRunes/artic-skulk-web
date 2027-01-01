@@ -36,7 +36,7 @@
     letter-spacing: 0.42em;
     margin-right: -0.42em; /* balance trailing letter-spacing so it centers */
     text-transform: uppercase;
-    text-shadow: 0 0 18px rgba(0, 0, 0, 0.85), 0 0 40px rgba(255, 215, 160, 0.25);
+    text-shadow: 0 0 18px rgba(0, 0, 0, 0.85), 0 0 40px rgba(120, 160, 255, 0.35);
     opacity: 0; transform: translateY(12px); filter: blur(6px);
     animation: rise 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.9s forwards;
   }
@@ -46,31 +46,10 @@
     font-size: clamp(4rem, 13vw, 10rem);
     line-height: 1.05;
     margin-top: 0.15em;
-    text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 60px rgba(255, 220, 170, 0.25);
+    text-shadow: 0 0 24px rgba(0, 0, 0, 0.8), 0 0 60px rgba(180, 200, 255, 0.35);
     opacity: 0; transform: translateY(14px); filter: blur(8px);
     animation: rise 2s cubic-bezier(0.22, 1, 0.36, 1) 1.5s forwards;
   }
-  /* galaxy sits on the right on wide screens, on top on tall ones */
-  @media (min-aspect-ratio: 23/20) {
-    main { width: 52vw; }
-    .brand { font-size: clamp(1rem, 1.9vw, 1.75rem); }
-    .soon { font-size: clamp(3.5rem, 8.5vw, 9rem); }
-  }
-  @media (max-aspect-ratio: 23/20) {
-    main { justify-content: flex-end; padding-bottom: 16svh; }
-  }
-  .badge {
-    position: fixed; right: 2vw; bottom: 2vw; z-index: 1;
-    width: 132px; height: 132px;
-    color: rgba(255, 255, 255, 0.8);
-    font-family: "Orbitron", system-ui, sans-serif; font-size: 11px; font-weight: 600;
-    user-select: none;
-    opacity: 0; animation: rise 1.6s ease 2.4s forwards;
-  }
-  .badge-ring { position: absolute; inset: 0; }
-  .badge-ring span { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; white-space: pre; }
-  .badge svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #f3dcae; }
-  @media (pointer: coarse), (max-aspect-ratio: 23/20) { .badge { display: none; } }
   @keyframes rise { to { opacity: 1; transform: none; filter: blur(0); } }
   @media (prefers-reduced-motion: reduce) {
     .brand, .soon { animation-duration: 0.01s; animation-delay: 0s; }
@@ -84,10 +63,6 @@
   <h1 class="brand">Artic Skulk</h1>
   <p class="soon">Coming Soon</p>
 </main>
-<div class="badge" aria-hidden="true">
-  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
-  <div class="badge-ring" data-text="ARTIC SKULK • COMING SOON • "></div>
-</div>
 <canvas id="cursor" aria-hidden="true"></canvas>
 
 <script>
@@ -440,7 +415,8 @@ void main() {
   const VS = `
     precision highp float;
     attribute vec3 aP;   // radius, angle, height
-    attribute vec4 aM;   // size, alpha, warmth, seed
+    attribute vec4 aM;   // size, alpha, unused, seed
+    attribute vec3 aC;   // colour
     uniform float uT, uAspect, uF, uScale, uTilt, uRoll, uDist, uFade, uDpr, uSmoke, uSpin;
     uniform vec2 uOffset;
     varying vec3 vC; varying float vA;
@@ -462,8 +438,7 @@ void main() {
       float sc = clamp(s, 1.0, uSmoke > 0.5 ? 512.0 : 5.0 * uDpr);
       float tw = uSmoke > 0.5 ? 1.0 : 0.82 + 0.18 * sin(uT * (0.6 + aM.w * 1.8) + aM.w * 50.0);
       vA = aM.y * uFade * tw * min(1.0, s * s / (sc * sc));
-      vC = uSmoke > 0.5 ? mix(vec3(0.50, 0.40, 0.34), vec3(0.95, 0.72, 0.45), aM.z)
-                        : mix(vec3(0.80, 0.80, 0.84), vec3(1.0, 0.86, 0.64), aM.z);
+      vC = aC;
       gl_PointSize = sc;
     }`;
   const FS = `
@@ -486,49 +461,58 @@ void main() {
   const U = {}; ['uT', 'uAspect', 'uF', 'uScale', 'uTilt', 'uRoll', 'uDist', 'uFade', 'uDpr', 'uSmoke', 'uSpin', 'uOffset'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
 
   const PITCH = 3.0, R0 = 0.12;
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const WARM = [1.0, 0.82, 0.58], CREAM = [1.0, 0.93, 0.82], WHITE = [1, 1, 1];
+  const BLUE = [0.62, 0.75, 1.0], DEEPBLUE = [0.42, 0.55, 1.0], PINK = [1.0, 0.42, 0.64], VIOLET = [0.62, 0.45, 1.0];
+  const STRIDE = 10;
   const armAngle = (arm, r) => arm * Math.PI - PITCH * Math.log(Math.max(r, R0) / R0);
 
   // stars / dust
   const N = small ? 70000 : 160000;
-  const stars = new Float32Array(N * 7);
+  const stars = new Float32Array(N * STRIDE);
   for (let i = 0; i < N; i++) {
-    let r, a, h, alpha, warm = 0.3 + rand() * 0.7;
-    const size = 0.0042 + Math.pow(rand(), 7) * 0.009;
+    let r, a, h, alpha, c;
+    let size = 0.0042 + Math.pow(rand(), 7) * 0.009;
     const pick = rand();
     if (pick < 0.16) {             // bulge + short bar
       const x = gauss() * 0.11, z = gauss() * 0.05;
       r = Math.hypot(x, z); a = Math.atan2(z, x); h = gauss() * 0.03;
-      alpha = 0.5 + rand() * 0.4; warm = 0.75 + rand() * 0.25;
+      alpha = 0.5 + rand() * 0.4; c = mix(WARM, CREAM, rand() * 0.7);
     } else if (pick < 0.82) {      // arms
       r = R0 * 0.8 + -Math.log(1 - rand() * 0.975) * 0.3;
       const w = (0.07 + 0.09 * r) * gauss();
       a = armAngle(rand() < 0.5 ? 0 : 1, r) + w / Math.max(r, 0.12);
       h = gauss() * 0.025 * (1.2 - r * 0.5);
       alpha = 0.55 + rand() * 0.45;
+      c = mix(mix(BLUE, WHITE, rand() * 0.6), WARM, Math.max(0, 1 - r / 0.3) * 0.75);
+      if (r > 0.2 && rand() < 0.015) { c = PINK; size = 0.009; alpha = 0.95; }
+      else if (rand() < 0.02) { c = DEEPBLUE; size *= 1.5; alpha = 1.0; }
     } else {                       // diffuse disc + faint halo
       r = 0.08 + -Math.log(1 - rand() * 0.97) * 0.38;
       a = rand() * TAU; h = gauss() * 0.045;
       alpha = 0.2 + rand() * 0.25;
+      c = mix(CREAM, BLUE, rand() * 0.4);
     }
-    stars.set([r, a, h, size, alpha, warm, rand()], i * 7);
+    stars.set([r, a, h, size, alpha, 0, rand(), c[0], c[1], c[2]], i * STRIDE);
   }
 
   // nebula smoke along the arms, plus a soft core glow
   const NS = small ? 160 : 300;
-  const smoke = new Float32Array((NS + 2) * 7);
-  smoke.set([0, 0, 0, 0.55, 0.22, 1.0, 0.1], 0);
-  smoke.set([0, 0, 0, 1.2, 0.07, 0.8, 0.3], 7);
+  const smoke = new Float32Array((NS + 2) * STRIDE);
+  smoke.set([0, 0, 0, 0.55, 0.24, 0, 0.1, 1.0, 0.86, 0.66], 0);
+  smoke.set([0, 0, 0, 1.2, 0.08, 0, 0.3, 0.75, 0.6, 0.95], STRIDE);
   for (let i = 0; i < NS; i++) {
     const r = 0.15 + Math.pow(rand(), 0.8) * 0.95;
     const a = armAngle(rand() < 0.5 ? 0 : 1, r) + gauss() * 0.12 / Math.max(r, 0.15);
-    smoke.set([r, a, gauss() * 0.02, 0.14 + rand() * 0.22, (0.03 + rand() * 0.03) * (1.15 - r * 0.6), rand(), rand()], (i + 2) * 7);
+    const pick = rand(), c = pick < 0.5 ? mix(DEEPBLUE, BLUE, rand()) : pick < 0.8 ? VIOLET : PINK;
+    smoke.set([r, a, gauss() * 0.02, 0.14 + rand() * 0.22, (0.05 + rand() * 0.04) * (1.15 - r * 0.6), 0, rand(), c[0], c[1], c[2]], (i + 2) * STRIDE);
   }
 
   const upload = d => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); return b; };
   const starBuf = upload(stars), smokeBuf = upload(smoke);
-  const aP = gl.getAttribLocation(prog, 'aP'), aM = gl.getAttribLocation(prog, 'aM');
-  gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aM);
-  const bind = b => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(aM, 4, gl.FLOAT, false, 28, 12); };
+  const aP = gl.getAttribLocation(prog, 'aP'), aM = gl.getAttribLocation(prog, 'aM'), aC = gl.getAttribLocation(prog, 'aC');
+  gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aM); gl.enableVertexAttribArray(aC);
+  const bind = b => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 40, 0); gl.vertexAttribPointer(aM, 4, gl.FLOAT, false, 40, 12); gl.vertexAttribPointer(aC, 3, gl.FLOAT, false, 40, 28); };
 
   let dpr = 1;
   const resize = () => { dpr = Math.min(devicePixelRatio || 1, 2); canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr; };
@@ -560,38 +544,13 @@ void main() {
     gl.uniform1f(U.uTilt, 1.0 + m.sy * 0.35);
     gl.uniform1f(U.uRoll, -0.3 - m.sx * 0.3);
     const wide = aspect >= 1.15;
-    gl.uniform1f(U.uDist, (wide ? 2.5 : F / (0.82 * Math.min(aspect, 1.15))) + (1 - ease) * 0.8);
-    gl.uniform2f(U.uOffset, wide ? 0.48 : 0.0, wide ? 0.0 : 0.42);
+    gl.uniform1f(U.uDist, (wide ? 3.1 : F / (0.6 * Math.min(aspect, 1.15))) + (1 - ease) * 0.8);
+    gl.uniform2f(U.uOffset, wide ? -0.62 : 0.0, wide ? 0.0 : 0.55);
     gl.uniform1f(U.uFade, ease);
     gl.uniform1f(U.uSmoke, 1); bind(smokeBuf); gl.drawArrays(gl.POINTS, 0, NS + 2);
     gl.uniform1f(U.uSmoke, 0); bind(starBuf); gl.drawArrays(gl.POINTS, 0, N);
   }
   requestAnimationFrame(frame);
-})();
-
-// ---------- spinning circular badge (speeds up on hover) ----------
-(() => {
-  const ring = document.querySelector('.badge-ring');
-  if (!ring) return;
-  const letters = Array.from(ring.dataset.text);
-  const radius = 56;
-  letters.forEach((ch, i) => {
-    const s = document.createElement('span');
-    s.textContent = ch;
-    s.style.transform = `rotate(${(360 / letters.length) * i}deg) translate(${radius}px) rotate(90deg) translateX(-50%)`;
-    ring.appendChild(s);
-  });
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const spin = ring.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 20000, iterations: Infinity });
-  let target = 1, raf = 0;
-  const ease = () => {
-    spin.playbackRate += (target - spin.playbackRate) * 0.12;
-    if (Math.abs(target - spin.playbackRate) > 0.01) raf = requestAnimationFrame(ease); else { spin.playbackRate = target; raf = 0; }
-  };
-  const to = v => { target = v; if (!raf) raf = requestAnimationFrame(ease); };
-  const badge = document.querySelector('.badge');
-  badge.addEventListener('mouseenter', () => to(2.5));
-  badge.addEventListener('mouseleave', () => to(1));
 })();
 
 // ---------- star cursor with sparkle trail ----------
